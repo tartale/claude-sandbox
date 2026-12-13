@@ -6,7 +6,7 @@ Commands use `./cs`; away from a checkout, use the one-liner from the [README](.
 
 1. **Create an isolated network.** In UniFi, add a network with its own VLAN ID (here `6`, `10.0.6.0/24`), the "isolated" option on, and no DHCP.
 2. **Tag the VLAN to the NAS port.** In the switch's Port Manager, keep the port's Native VLAN as the LAN the NAS is on, set Tagged VLAN Management to Custom and tick the new VLAN. The NAS stays where it is; only sandbox traffic is tagged.
-3. **Create the docker network on the tagged sub-interface.** Setup creates the VLAN interface `eth0.6` and a boot service that restores it. `--ip-range` is a small block inside the VLAN (here `10.0.6.16/28`), which the rules below name. The kernel needs macvlan and 802.1q support; ipvlan is not available on every NAS kernel (Synology's 4.4 has none).
+3. **Create the docker network on the tagged sub-interface.** Setup creates the VLAN interface `eth0.6` and prints the commands that recreate it after a reboot. `--ip-range` is a small block inside the VLAN (here `10.0.6.16/28`), which the rules below name. The kernel needs macvlan and 802.1q support; ipvlan is not available on every NAS kernel (Synology's 4.4 has none).
 
    ```bash
    sudo ./cs network setup macvlan --parent eth0.6 --subnet 10.0.6.0/24 --gateway 10.0.6.1 --ip-range 10.0.6.16/28

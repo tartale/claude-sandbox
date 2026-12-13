@@ -14,8 +14,8 @@
 # macvlan/ipvlan  the network gets its own LAN addresses, from --ip-range, so a router or
 #         firewall can filter it by address. Use a range your DHCP server does not hand out.
 #         macvlan does not work over Wi-Fi; ipvlan l2 does.
-#         A parent named IFACE.N is VLAN N on IFACE: setup creates that interface (root) and a
-#         systemd service that recreates it at boot, before docker starts.
+#         A parent named IFACE.N is VLAN N on IFACE: setup creates that interface (root), and
+#         prints the commands that recreate it after a reboot.
 # Every option is detected from the host's default route when it can be; the result is shown
 # before anything is created. The bridge's iptables rules do not survive a reboot: run setup
 # again (it only adds what is missing).
@@ -148,9 +148,17 @@ parent_problem() {
     fi
 }
 
-SYSTEMD_DIR=/etc/systemd/system
-has_systemd() { command -v systemctl >/dev/null && [ -d "$SYSTEMD_DIR" ]; }
-boot_unit() { echo "cs-vlan-$1.service"; }
+# Carries nothing, so it is safe to replace: a bond with no members.
+empty_bond() { [ -f "/sys/class/net/$1/bonding/slaves" ] && [ -z "$(cat "/sys/class/net/$1/bonding/slaves")" ]; }
+# vlan_commands IFACE.N -- what to run by hand to (re)create it.
+vlan_commands() {
+    local parent=$1 base=${1%.*} id=${1##*.}
+    if [ -n "$(link_info "$parent")" ] && ! is_vlan "$parent" && empty_bond "$parent"; then
+        echo "sudo ip link delete $parent"
+    fi
+    echo "sudo ip link add link $base name $parent type vlan id $id"
+    echo "sudo ip link set $parent up"
+}
 
 prepare_parent() {   # IFACE
     local parent=$1 base=${1%.*} id=${1##*.} a
@@ -161,8 +169,8 @@ prepare_parent() {   # IFACE
     { [ "$id" -ge 1 ] && [ "$id" -le 4094 ]; } || die "not a VLAN id: $id"
     [ -n "$(link_info "$base")" ] || die "no interface $base to carry VLAN $id"
     if [ -n "$(link_info "$parent")" ] && ! is_vlan "$parent"; then
-        # An empty bond carries nothing, so it is safe to replace; anything else is left alone.
-        { [ -f "/sys/class/net/$parent/bonding/slaves" ] && [ -z "$(cat "/sys/class/net/$parent/bonding/slaves")" ]; } \
+        # Only an empty bond is replaced; anything else is left alone.
+        empty_bond "$parent" \
             || die "$parent exists and is not VLAN $id on $base; remove or rename it first"
         [ "$(id -u)" = 0 ] || die "run this as root (sudo): $parent is an empty bond that has to be replaced by VLAN $id"
         if [ "$YES" != true ]; then
@@ -178,38 +186,7 @@ prepare_parent() {   # IFACE
     fi
     if [ "$(id -u)" = 0 ]; then ip link set "$parent" up; fi
     no_carrier "$parent" && die "$parent has no carrier: check that $base is connected"
-    install_boot_unit "$parent"
-}
-
-install_boot_unit() {   # IFACE.N
-    local parent=$1 base=${1%.*} id=${1##*.} unit
-    unit=$(boot_unit "$parent")
-    local by_hand="ip link add link $base name $parent type vlan id $id && ip link set $parent up"
-    if ! has_systemd; then
-        warn "no systemd here: make this run at boot, as root, before docker starts: $by_hand"
-        return 0
-    fi
-    if [ "$(id -u)" != 0 ]; then
-        [ -f "$SYSTEMD_DIR/$unit" ] || warn "nothing recreates $parent after a reboot: run setup again with sudo"
-        return 0
-    fi
-    cat > "$SYSTEMD_DIR/$unit" <<EOF
-[Unit]
-Description=VLAN $id on $base for the claude-sandbox network
-After=network.target
-Before=docker.service pkg-ContainerManager-dockerd.service pkg-Docker-dockerd.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStartPre=-/sbin/modprobe 8021q
-ExecStart=/bin/sh -c 'ip link show $parent >/dev/null 2>&1 || ip link add link $base name $parent type vlan id $id; ip link set $parent up'
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    systemctl daemon-reload && systemctl enable "$unit" >/dev/null 2>&1 || die "could not enable $unit"
-    ok "boot service $unit recreates $parent after a reboot"
+    return 0
 }
 
 network_parent() { docker network inspect -f '{{index .Options "parent"}}' "$NAME" 2>/dev/null; }
@@ -251,6 +228,13 @@ setup_lan() {   # driver
     note "(allow github.com, api.github.com, api.anthropic.com and your package registries; block the rest)."
     note "The host cannot reach these containers by default (macvlan and ipvlan isolate them from their parent)."
     next_steps
+    if is_vlan_name "$parent"; then
+        say "After a reboot"
+        note "$parent is not restored on boot. These commands recreate it; run them at boot however you like:"
+        echo
+        vlan_commands "$parent"
+        echo
+    fi
 }
 
 next_steps() {
@@ -274,7 +258,13 @@ check() {   # [LAN_HOST]
         parent=$(network_parent)
         if [ -n "$parent" ]; then
             problem=$(parent_problem "$parent")
-            [ -z "$problem" ] || die "$problem, so nothing on $NAME can connect: run setup again (sudo)"
+            if [ -n "$problem" ]; then
+                warn "$problem, so nothing on $NAME can connect"
+                if is_vlan_name "$parent" && ! is_vlan "$parent"; then
+                    note "Recreate it with:"; echo; vlan_commands "$parent"; echo
+                fi
+                return 1
+            fi
         fi
     fi
     say "Checking $NAME ($driver) from a throwaway container"
@@ -310,10 +300,6 @@ status() {
         if [ -n "$parent" ] && command -v ip >/dev/null; then
             problem=$(parent_problem "$parent")
             echo "  parent $parent: ${problem:-up}"
-            if is_vlan_name "$parent"; then
-                if [ -f "$SYSTEMD_DIR/$(boot_unit "$parent")" ]; then echo "  boot service: $(boot_unit "$parent")"
-                else echo "  boot service: none"; fi
-            fi
         fi
     else
         echo "  no network named $NAME"
@@ -329,8 +315,7 @@ status() {
 
 remove() {
     need_docker
-    local subnet="" parent="" unit
-    if exists; then parent=${PARENT:-$(network_parent)}; else parent=$PARENT; fi
+    local subnet=""
     if exists; then subnet=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$NAME"); fi
     if command -v iptables >/dev/null && [ "$(id -u)" = 0 ] && [ -n "$subnet" ]; then
         local resolver line
@@ -340,17 +325,6 @@ remove() {
         note "Not root: any iptables rules for $subnet are left in place."
     fi
     if exists; then docker network rm "$NAME" >/dev/null && ok "removed network $NAME"; else note "no network named $NAME"; fi
-    if [ -n "$parent" ] && is_vlan_name "$parent" && [ -f "$SYSTEMD_DIR/$(boot_unit "$parent")" ]; then
-        unit=$(boot_unit "$parent")
-        if [ "$(id -u)" = 0 ]; then
-            systemctl disable "$unit" >/dev/null 2>&1 || true
-            rm -f "$SYSTEMD_DIR/$unit"; systemctl daemon-reload
-            ok "removed boot service $unit"
-            note "$parent stays up until the next reboot; delete it now with: ip link delete $parent"
-        else
-            note "Not root: the boot service $unit is left in place."
-        fi
-    fi
 }
 
 # --- arguments -------------------------------------------------------------------

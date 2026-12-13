@@ -10,7 +10,7 @@ trap 'find "${WORK}" -delete' EXIT
 BIN="${WORK}/bin"; ST="${WORK}/state"
 mkdir -p "${BIN}" "${ST}"
 for f in /usr/bin/* /bin/*; do
-    case "${f##*/}" in docker|iptables|ip|id|uname|systemctl) continue ;; esac
+    case "${f##*/}" in docker|iptables|ip|id|uname) continue ;; esac
     ln -sf "$f" "${BIN}/${f##*/}" 2>/dev/null || true
 done
 cat > "${BIN}/id" <<EOS
@@ -32,10 +32,6 @@ case "\$*" in
     "route show default") echo "default via 192.168.1.1 dev eth0 proto dhcp metric 100" ;;
     "route show dev eth0 scope link proto kernel") echo "192.168.1.0/24 src 192.168.1.20" ;;
 esac
-EOS
-cat > "${BIN}/systemctl" <<EOS
-#!/bin/sh
-echo "systemctl \$*" >> "${ST}/systemctl.log"
 EOS
 # iptables: each chain is a file with one rule per line, top first.
 cat > "${BIN}/iptables" <<EOS
@@ -71,7 +67,7 @@ case "\$1 \$2" in
 esac
 exit 0
 EOS
-chmod +x "${BIN}/systemctl" "${BIN}/id" "${BIN}/uname" "${BIN}/ip" "${BIN}/iptables" "${BIN}/docker"
+chmod +x "${BIN}/id" "${BIN}/uname" "${BIN}/ip" "${BIN}/iptables" "${BIN}/docker"
 
 PASS=0; FAIL=0; OUT=""
 pass() { PASS=$((PASS + 1)); echo "ok   - $1"; }
@@ -86,12 +82,12 @@ logged() { grep -qF -- "$1" "${ST}/docker.log"; }
 # link NAME [DETAIL] -- an interface the ip stub reports, up unless DETAIL says otherwise.
 link() { printf '%s: <UP,LOWER_UP>\n    %s\n' "$1" "${2:-}" > "${ST}/link-$1"; }
 reset() {
-    find "${ST}" -mindepth 1 -delete; rm -rf "${WORK}/sys" "${WORK}/systemd"; mkdir -p "${WORK}/systemd"
+    find "${ST}" -mindepth 1 -delete; rm -rf "${WORK}/sys"
     printf 'nameserver 192.168.1.53\n' > "${WORK}/resolv.conf"; link eth0
 }
 # net_sh ARGS... -- run network.sh with the stubs, the resolv.conf under test, and the Wi-Fi flag.
 net_sh() {
-    sed "s#/etc/resolv.conf#${WORK}/resolv.conf#; s#/sys/class/net/#${WORK}/sys/#g; s#=/etc/systemd/system#=${WORK}/systemd#" "${ROOT}/host/network.sh" > "${WORK}/n.sh"
+    sed "s#/etc/resolv.conf#${WORK}/resolv.conf#; s#/sys/class/net/#${WORK}/sys/#g" "${ROOT}/host/network.sh" > "${WORK}/n.sh"
     OUT=$(env -i PATH="${BIN}" HOME="${WORK}" STUB_UID="${STUB_UID:-0}" STUB_OS="${STUB_OS:-Linux}" STUB_DOCKER_OS="${STUB_DOCKER_OS:-Debian}" bash "${WORK}/n.sh" "$@" 2>&1); return $?
 }
 
@@ -210,7 +206,7 @@ net_sh setup bogus; rc=$?
 check "an unknown network type is an error" test "${rc}" -ne 0
 
 # --- a VLAN parent ------------------------------------------------------------
-UNIT="${WORK}/systemd/cs-vlan-eth0.6.service"
+ADD="sudo ip link add link eth0 name eth0.6 type vlan id 6"
 vlan() { net_sh setup macvlan --parent eth0.6 --subnet 10.0.6.0/24 --gateway 10.0.6.1 --ip-range 10.0.6.16/28 "$@"; }
 ip_ran() { grep -qF -- "$1" "${ST}/ip.log" 2>/dev/null; }
 
@@ -218,9 +214,8 @@ reset; vlan --yes; rc=$?
 check "a missing VLAN parent is created" ip_ran "ip link add link eth0 name eth0.6 type vlan id 6"
 check "...brought up" ip_ran "ip link set eth0.6 up"
 check "...and setup succeeds" test "${rc}" -eq 0
-check "a boot service recreates it" grep -qF "ip link add link eth0 name eth0.6 type vlan id 6" "${UNIT}"
-check "...ordered before docker, on DSM too" grep -qE '^Before=docker.service pkg-ContainerManager-dockerd.service' "${UNIT}"
-check "...and is enabled" grep -qF "systemctl enable cs-vlan-eth0.6.service" "${ST}/systemctl.log"
+check "setup ends with the command to run after a reboot" mentions "${ADD}"
+check "...and how to bring it up" mentions "sudo ip link set eth0.6 up"
 
 reset; STUB_UID=1000 vlan --yes; rc=$?
 check "creating the VLAN needs root" test "${rc}" -ne 0
@@ -229,7 +224,7 @@ check "...and creates no network" test ! -e "${ST}/net-claude-sandbox"
 
 reset; link eth0.6 "vlan protocol 802.1Q id 6 <REORDER_HDR>"; STUB_UID=1000 vlan --yes; rc=$?
 check "an existing VLAN is used without root" test "${rc}" -eq 0
-check "...warning that nothing recreates it" mentions "nothing recreates eth0.6"
+check "...still giving the reboot command" mentions "${ADD}"
 
 bond() { link eth0.6 "bond mode balance-rr"; mkdir -p "${WORK}/sys/eth0.6/bonding"; printf '%s' "${1:-}" > "${WORK}/sys/eth0.6/bonding/slaves"; }
 reset; bond; vlan --yes; rc=$?
@@ -255,16 +250,18 @@ net_sh check 10.0.6.1; rc=$?
 check "check passes with the VLAN up" test "${rc}" -eq 0
 net_sh status
 check "status reports the parent" mentions "parent eth0.6: up"
-check "...and its boot service" mentions "boot service: cs-vlan-eth0.6.service"
 bond; net_sh check 10.0.6.1; rc=$?
 check "check fails on a dead parent" test "${rc}" -ne 0
 check "...saying why" mentions "eth0.6 is not VLAN 6"
-rm "${ST}/link-eth0.6"; net_sh check 10.0.6.1
+check "...with the command that removes the bond" mentions "sudo ip link delete eth0.6"
+check "...and the one that creates the VLAN" mentions "${ADD}"
+rm "${ST}/link-eth0.6"; rm -rf "${WORK}/sys"; net_sh check 10.0.6.1
 check "...or that it is gone" mentions "eth0.6 does not exist"
+check "...with the command to create it" mentions "${ADD}"
+check "...and nothing to delete" lacks "ip link delete"
 
-reset; vlan --yes; net_sh remove; rc=$?
-check "remove deletes the boot service" test ! -e "${UNIT}"
-check "...disabling it" grep -qF "systemctl disable cs-vlan-eth0.6.service" "${ST}/systemctl.log"
+reset; net_sh setup macvlan --ip-range 192.168.1.192/28 --yes
+check "a parent that is not a VLAN gets no reboot command" lacks "After a reboot"
 
 # --- check --------------------------------------------------------------------
 reset; net_sh setup bridge --yes
