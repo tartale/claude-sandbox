@@ -14,9 +14,11 @@
 # macvlan/ipvlan  the network gets its own LAN addresses, from --ip-range, so a router or
 #         firewall can filter it by address. Use a range your DHCP server does not hand out.
 #         macvlan does not work over Wi-Fi; ipvlan l2 does.
+#         A parent named IFACE.N is VLAN N on IFACE: setup creates that interface (root) and a
+#         systemd service that recreates it at boot, before docker starts.
 # Every option is detected from the host's default route when it can be; the result is shown
-# before anything is created. Nothing here survives a reboot except the docker network itself:
-# the iptables rules have to be applied again (run setup again; it only adds what is missing).
+# before anything is created. The bridge's iptables rules do not survive a reboot: run setup
+# again (it only adds what is missing).
 #
 # Options: --name NAME (default claude-sandbox)   --yes (skip the confirmation)
 set -euo pipefail
@@ -130,6 +132,88 @@ setup_bridge() {
     next_steps
 }
 
+# --- the parent interface of a macvlan / ipvlan network --------------------------
+# A parent named IFACE.N is VLAN N on IFACE. Docker can create it, but not reliably (some NAS
+# kernels get a dead bond of that name) and nothing restores it, so it is created here.
+is_vlan_name() { [[ "$1" =~ ^[A-Za-z0-9_-]+\.[0-9]{1,4}$ ]]; }
+link_info() { ip -d link show dev "$1" 2>/dev/null; }
+is_vlan() { grep -qE "vlan .*id ${1##*.}( |$)" <<<"$(link_info "$1")"; }   # IFACE.N is VLAN N
+no_carrier() { grep -q 'NO-CARRIER' <<<"$(link_info "$1")"; }
+# parent_problem IFACE -- prints why IFACE cannot carry traffic; prints nothing when it can.
+parent_problem() {
+    local info; info=$(link_info "$1")
+    if [ -z "$info" ]; then echo "the interface $1 does not exist"
+    elif is_vlan_name "$1" && ! is_vlan "$1"; then echo "$1 is not VLAN ${1##*.}"
+    elif no_carrier "$1"; then echo "$1 has no carrier"
+    fi
+}
+
+SYSTEMD_DIR=/etc/systemd/system
+has_systemd() { command -v systemctl >/dev/null && [ -d "$SYSTEMD_DIR" ]; }
+boot_unit() { echo "cs-vlan-$1.service"; }
+
+prepare_parent() {   # IFACE
+    local parent=$1 base=${1%.*} id=${1##*.} a
+    if ! is_vlan_name "$parent"; then
+        no_carrier "$parent" && die "$parent has no carrier: connect it, or pass another --parent"
+        return 0
+    fi
+    { [ "$id" -ge 1 ] && [ "$id" -le 4094 ]; } || die "not a VLAN id: $id"
+    [ -n "$(link_info "$base")" ] || die "no interface $base to carry VLAN $id"
+    if [ -n "$(link_info "$parent")" ] && ! is_vlan "$parent"; then
+        # An empty bond carries nothing, so it is safe to replace; anything else is left alone.
+        { [ -f "/sys/class/net/$parent/bonding/slaves" ] && [ -z "$(cat "/sys/class/net/$parent/bonding/slaves")" ]; } \
+            || die "$parent exists and is not VLAN $id on $base; remove or rename it first"
+        [ "$(id -u)" = 0 ] || die "run this as root (sudo): $parent is an empty bond that has to be replaced by VLAN $id"
+        if [ "$YES" != true ]; then
+            read -r -p "  $parent is a bond with no members, not a VLAN. Replace it? [y/N] " a
+            [[ "$a" =~ ^[Yy] ]] || die "stopped"
+        fi
+        ip link delete "$parent"; ok "removed the empty bond $parent"
+    fi
+    if [ -z "$(link_info "$parent")" ]; then
+        [ "$(id -u)" = 0 ] || die "run this as root (sudo): it creates the VLAN interface $parent"
+        ip link add link "$base" name "$parent" type vlan id "$id" || die "could not create $parent: is the 8021q kernel module available?"
+        ok "created VLAN interface $parent (VLAN $id on $base)"
+    fi
+    if [ "$(id -u)" = 0 ]; then ip link set "$parent" up; fi
+    no_carrier "$parent" && die "$parent has no carrier: check that $base is connected"
+    install_boot_unit "$parent"
+}
+
+install_boot_unit() {   # IFACE.N
+    local parent=$1 base=${1%.*} id=${1##*.} unit
+    unit=$(boot_unit "$parent")
+    local by_hand="ip link add link $base name $parent type vlan id $id && ip link set $parent up"
+    if ! has_systemd; then
+        warn "no systemd here: make this run at boot, as root, before docker starts: $by_hand"
+        return 0
+    fi
+    if [ "$(id -u)" != 0 ]; then
+        [ -f "$SYSTEMD_DIR/$unit" ] || warn "nothing recreates $parent after a reboot: run setup again with sudo"
+        return 0
+    fi
+    cat > "$SYSTEMD_DIR/$unit" <<EOF
+[Unit]
+Description=VLAN $id on $base for the claude-sandbox network
+After=network.target
+Before=docker.service pkg-ContainerManager-dockerd.service pkg-Docker-dockerd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/sbin/modprobe 8021q
+ExecStart=/bin/sh -c 'ip link show $parent >/dev/null 2>&1 || ip link add link $base name $parent type vlan id $id; ip link set $parent up'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload && systemctl enable "$unit" >/dev/null 2>&1 || die "could not enable $unit"
+    ok "boot service $unit recreates $parent after a reboot"
+}
+
+network_parent() { docker network inspect -f '{{index .Options "parent"}}' "$NAME" 2>/dev/null; }
+
 # --- macvlan / ipvlan ------------------------------------------------------------
 setup_lan() {   # driver
     need_docker
@@ -154,8 +238,10 @@ setup_lan() {   # driver
     note "parent     $parent"; note "subnet     $subnet"; note "gateway    $gateway"; note "ip range   $IP_RANGE"
     [ "$driver" = ipvlan ] && note "mode       $MODE"
     if exists; then existing_matches "$driver" "$subnet" "$IP_RANGE"; ok "network $NAME already exists"
+        prepare_parent "$parent"
     else
         confirm || die "stopped"
+        prepare_parent "$parent"
         local args=(-d "$driver" --subnet "$subnet" --gateway "$gateway" --ip-range "$IP_RANGE" -o "parent=$parent")
         [ "$driver" = ipvlan ] && args+=(-o "ipvlan_mode=$MODE")
         docker network create "${args[@]}" "$NAME" >/dev/null
@@ -183,6 +269,14 @@ check() {   # [LAN_HOST]
     local driver lan=${1:-$(detect_gateway)} out
     [ -n "$lan" ] || die "pass a LAN host to test, for example your router: cs network check 192.168.1.1"
     driver=$(docker network inspect -f '{{.Driver}}' "$NAME")
+    if [ "$driver" != bridge ] && command -v ip >/dev/null; then
+        local parent problem
+        parent=$(network_parent)
+        if [ -n "$parent" ]; then
+            problem=$(parent_problem "$parent")
+            [ -z "$problem" ] || die "$problem, so nothing on $NAME can connect: run setup again (sudo)"
+        fi
+    fi
     say "Checking $NAME ($driver) from a throwaway container"
     out=$(docker run --rm --network "$NAME" alpine sh -c '
         if ping -c 1 -W 2 "$1" >/dev/null 2>&1; then echo lan=reachable; else echo lan=blocked; fi
@@ -211,6 +305,16 @@ status() {
     need_docker
     if exists; then
         docker network inspect -f '  network {{.Name}}: driver {{.Driver}}, {{range .IPAM.Config}}subnet {{.Subnet}} gateway {{.Gateway}} {{end}}' "$NAME"
+        local parent problem
+        parent=$(network_parent)
+        if [ -n "$parent" ] && command -v ip >/dev/null; then
+            problem=$(parent_problem "$parent")
+            echo "  parent $parent: ${problem:-up}"
+            if is_vlan_name "$parent"; then
+                if [ -f "$SYSTEMD_DIR/$(boot_unit "$parent")" ]; then echo "  boot service: $(boot_unit "$parent")"
+                else echo "  boot service: none"; fi
+            fi
+        fi
     else
         echo "  no network named $NAME"
     fi
@@ -225,7 +329,8 @@ status() {
 
 remove() {
     need_docker
-    local subnet=""
+    local subnet="" parent="" unit
+    if exists; then parent=${PARENT:-$(network_parent)}; else parent=$PARENT; fi
     if exists; then subnet=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$NAME"); fi
     if command -v iptables >/dev/null && [ "$(id -u)" = 0 ] && [ -n "$subnet" ]; then
         local resolver line
@@ -235,6 +340,17 @@ remove() {
         note "Not root: any iptables rules for $subnet are left in place."
     fi
     if exists; then docker network rm "$NAME" >/dev/null && ok "removed network $NAME"; else note "no network named $NAME"; fi
+    if [ -n "$parent" ] && is_vlan_name "$parent" && [ -f "$SYSTEMD_DIR/$(boot_unit "$parent")" ]; then
+        unit=$(boot_unit "$parent")
+        if [ "$(id -u)" = 0 ]; then
+            systemctl disable "$unit" >/dev/null 2>&1 || true
+            rm -f "$SYSTEMD_DIR/$unit"; systemctl daemon-reload
+            ok "removed boot service $unit"
+            note "$parent stays up until the next reboot; delete it now with: ip link delete $parent"
+        else
+            note "Not root: the boot service $unit is left in place."
+        fi
+    fi
 }
 
 # --- arguments -------------------------------------------------------------------
