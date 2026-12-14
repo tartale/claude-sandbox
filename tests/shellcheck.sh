@@ -22,7 +22,7 @@ candidates() {
 SCRIPTS=()
 while IFS= read -r f; do
     [ -f "${ROOT}/${f}" ] || continue
-    if head -n 2 "${ROOT}/${f}" 2>/dev/null | grep -qE '^#!.*(bash|/sh)|^# shellcheck shell='; then SCRIPTS+=("${ROOT}/${f}"); fi
+    if grep -qE '^#!.*(bash|/sh)|^# shellcheck shell=' <<<"$(head -n 2 "${ROOT}/${f}" 2>/dev/null)"; then SCRIPTS+=("${ROOT}/${f}"); fi
 done < <(candidates)
 
 OUT=$(shellcheck -s bash --severity=info --include=SC2086 "${SCRIPTS[@]}" 2>&1); rc=$?

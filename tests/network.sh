@@ -82,7 +82,7 @@ logged() { grep -qF -- "$1" "${ST}/docker.log"; }
 # link NAME [DETAIL] -- an interface the ip stub reports, up unless DETAIL says otherwise.
 link() { printf '%s: <UP,LOWER_UP>\n    %s\n' "$1" "${2:-}" > "${ST}/link-$1"; }
 reset() {
-    find "${ST}" -mindepth 1 -delete; rm -rf "${WORK}/sys"
+    find "${ST}" -mindepth 1 -delete; rm -rf "${WORK:?}/sys"
     printf 'nameserver 192.168.1.53\n' > "${WORK}/resolv.conf"; link eth0
 }
 # net_sh ARGS... -- run network.sh with the stubs, the resolv.conf under test, and the Wi-Fi flag.
@@ -165,7 +165,7 @@ check "...pointing at ipvlan" mentions "ipvlan"
 net_sh setup ipvlan --ip-range 192.168.1.192/28 --yes; rc=$?
 check "ipvlan works over Wi-Fi" test "${rc}" -eq 0
 check "ipvlan is created in l2 mode" logged "network create -d ipvlan --subnet 192.168.1.0/24 --gateway 192.168.1.1 --ip-range 192.168.1.192/28 -o parent=eth0 -o ipvlan_mode=l2 claude-sandbox"
-rm -rf "${WORK}/sys"
+rm -rf "${WORK:?}/sys"
 
 reset
 net_sh setup ipvlan --ip-range 192.168.1.192/28 --mode l3 --parent eth1 --subnet 192.168.1.0/24 --gateway 192.168.1.254 --yes
@@ -255,7 +255,7 @@ check "check fails on a dead parent" test "${rc}" -ne 0
 check "...saying why" mentions "eth0.6 is not VLAN 6"
 check "...with the command that removes the bond" mentions "sudo ip link delete eth0.6"
 check "...and the one that creates the VLAN" mentions "${ADD}"
-rm "${ST}/link-eth0.6"; rm -rf "${WORK}/sys"; net_sh check 10.0.6.1
+rm "${ST}/link-eth0.6"; rm -rf "${WORK:?}/sys"; net_sh check 10.0.6.1
 check "...or that it is gone" mentions "eth0.6 does not exist"
 check "...with the command to create it" mentions "${ADD}"
 check "...and nothing to delete" lacks "ip link delete"
