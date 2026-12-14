@@ -23,7 +23,12 @@ echo "\${STUB_OS:-Linux}"
 EOS
 cat > "${BIN}/ip" <<EOS
 #!/bin/sh
+link="${ST}/link-"
 case "\$*" in
+    "-d link show dev "*) cat "\$link\$5" 2>/dev/null ;;
+    "link add link "*) echo "ip \$*" >> "${ST}/ip.log"; printf '%s: <UP,LOWER_UP>\n    vlan protocol 802.1Q id %s <REORDER_HDR>\n' "\$6" "\${10}" > "\$link\$6" ;;
+    "link delete "*) echo "ip \$*" >> "${ST}/ip.log"; rm -f "\$link\$3" ;;
+    "link set "*) echo "ip \$*" >> "${ST}/ip.log" ;;
     "route show default") echo "default via 192.168.1.1 dev eth0 proto dhcp metric 100" ;;
     "route show dev eth0 scope link proto kernel") echo "192.168.1.0/24 src 192.168.1.20" ;;
 esac
@@ -48,10 +53,13 @@ case "\$1 \$2" in
         shift 2; fmt=""; [ "\$1" = -f ] && { fmt=\$2; shift 2; }
         [ -f "${ST}/net-\$1" ] || exit 1
         case "\$fmt" in
+            *Options*) cat "${ST}/parent-\$1" 2>/dev/null ;;
             *IPRange*) read -r d sub rng < "${ST}/net-\$1"; echo "\$d|\$sub|\$rng" ;; *Driver*Subnet*|"") cat "${ST}/net-\$1" ;; *Driver*) echo "\$(cut -d' ' -f1 "${ST}/net-\$1")" ;; *Subnet*) cut -d' ' -f2 "${ST}/net-\$1" ;; esac ;;
     "network create")
         shift 2; drv=bridge; sub=""; rng=""
-        while [ \$# -gt 1 ]; do case "\$1" in -d) drv=\$2; shift 2 ;; --subnet) sub=\$2; shift 2 ;; --ip-range) rng=\$2; shift 2 ;; *) shift ;; esac; done
+        par=""
+        while [ \$# -gt 1 ]; do case "\$1" in -o) case "\$2" in parent=*) par=\${2#parent=} ;; esac; shift 2 ;;  -d) drv=\$2; shift 2 ;; --subnet) sub=\$2; shift 2 ;; --ip-range) rng=\$2; shift 2 ;; *) shift ;; esac; done
+        echo "\$par" > "${ST}/parent-\$1"
         echo "\$drv \$sub \$rng" > "${ST}/net-\$1" ;;
     "network rm") rm -f "${ST}/net-\$3" ;;
     "run --rm") cat "${ST}/run-output" ;;
@@ -71,10 +79,15 @@ chain_has() { grep -qxF -- "$2" "${ST}/chain-$1"; }   # CHAIN RULE
 chain_count() { { cat "${ST}/chain-$1" 2>/dev/null || true; } | wc -l | tr -d ' '; }
 logged() { grep -qF -- "$1" "${ST}/docker.log"; }
 
-reset() { find "${ST}" -mindepth 1 -delete; printf 'nameserver 192.168.1.53\n' > "${WORK}/resolv.conf"; }
+# link NAME [DETAIL] -- an interface the ip stub reports, up unless DETAIL says otherwise.
+link() { printf '%s: <UP,LOWER_UP>\n    %s\n' "$1" "${2:-}" > "${ST}/link-$1"; }
+reset() {
+    find "${ST}" -mindepth 1 -delete; rm -rf "${WORK:?}/sys"
+    printf 'nameserver 192.168.1.53\n' > "${WORK}/resolv.conf"; link eth0
+}
 # net_sh ARGS... -- run network.sh with the stubs, the resolv.conf under test, and the Wi-Fi flag.
 net_sh() {
-    sed "s#/etc/resolv.conf#${WORK}/resolv.conf#; s#/sys/class/net/#${WORK}/sys/#" "${ROOT}/host/network.sh" > "${WORK}/n.sh"
+    sed "s#/etc/resolv.conf#${WORK}/resolv.conf#; s#/sys/class/net/#${WORK}/sys/#g" "${ROOT}/host/network.sh" > "${WORK}/n.sh"
     OUT=$(env -i PATH="${BIN}" HOME="${WORK}" STUB_UID="${STUB_UID:-0}" STUB_OS="${STUB_OS:-Linux}" STUB_DOCKER_OS="${STUB_DOCKER_OS:-Debian}" bash "${WORK}/n.sh" "$@" 2>&1); return $?
 }
 
@@ -152,7 +165,7 @@ check "...pointing at ipvlan" mentions "ipvlan"
 net_sh setup ipvlan --ip-range 192.168.1.192/28 --yes; rc=$?
 check "ipvlan works over Wi-Fi" test "${rc}" -eq 0
 check "ipvlan is created in l2 mode" logged "network create -d ipvlan --subnet 192.168.1.0/24 --gateway 192.168.1.1 --ip-range 192.168.1.192/28 -o parent=eth0 -o ipvlan_mode=l2 claude-sandbox"
-rm -rf "${WORK}/sys"
+rm -rf "${WORK:?}/sys"
 
 reset
 net_sh setup ipvlan --ip-range 192.168.1.192/28 --mode l3 --parent eth1 --subnet 192.168.1.0/24 --gateway 192.168.1.254 --yes
@@ -191,6 +204,64 @@ check "an ip-range with host bits set is refused" test "${rc}" -ne 0
 
 net_sh setup bogus; rc=$?
 check "an unknown network type is an error" test "${rc}" -ne 0
+
+# --- a VLAN parent ------------------------------------------------------------
+ADD="sudo ip link add link eth0 name eth0.6 type vlan id 6"
+vlan() { net_sh setup macvlan --parent eth0.6 --subnet 10.0.6.0/24 --gateway 10.0.6.1 --ip-range 10.0.6.16/28 "$@"; }
+ip_ran() { grep -qF -- "$1" "${ST}/ip.log" 2>/dev/null; }
+
+reset; vlan --yes; rc=$?
+check "a missing VLAN parent is created" ip_ran "ip link add link eth0 name eth0.6 type vlan id 6"
+check "...brought up" ip_ran "ip link set eth0.6 up"
+check "...and setup succeeds" test "${rc}" -eq 0
+check "setup ends with the command to run after a reboot" mentions "${ADD}"
+check "...and how to bring it up" mentions "sudo ip link set eth0.6 up"
+
+reset; STUB_UID=1000 vlan --yes; rc=$?
+check "creating the VLAN needs root" test "${rc}" -ne 0
+check "...and says so" mentions "as root"
+check "...and creates no network" test ! -e "${ST}/net-claude-sandbox"
+
+reset; link eth0.6 "vlan protocol 802.1Q id 6 <REORDER_HDR>"; STUB_UID=1000 vlan --yes; rc=$?
+check "an existing VLAN is used without root" test "${rc}" -eq 0
+check "...still giving the reboot command" mentions "${ADD}"
+
+bond() { link eth0.6 "bond mode balance-rr"; mkdir -p "${WORK}/sys/eth0.6/bonding"; printf '%s' "${1:-}" > "${WORK}/sys/eth0.6/bonding/slaves"; }
+reset; bond; vlan --yes; rc=$?
+check "an empty bond of that name is replaced" ip_ran "ip link delete eth0.6"
+check "...by the VLAN" ip_ran "type vlan id 6"
+reset; bond; vlan <<<""; rc=$?
+check "replacing it defaults to no" test ! -e "${ST}/ip.log"
+reset; bond eth1; vlan --yes; rc=$?
+check "a bond with members is left alone" test "${rc}" -ne 0
+check "...undeleted" test ! -e "${ST}/ip.log"
+
+reset; link eth0.6 "vlan protocol 802.1Q id 7 <REORDER_HDR>"; vlan --yes; rc=$?
+check "another VLAN id under that name is refused" mentions "is not VLAN 6"
+
+reset; printf 'eth0: <NO-CARRIER,UP>\n' > "${ST}/link-eth0"
+net_sh setup macvlan --ip-range 192.168.1.192/28 --yes; rc=$?
+check "a parent with no carrier is refused" mentions "eth0 has no carrier"
+check "...creating nothing" test ! -e "${ST}/net-claude-sandbox"
+
+reset; vlan --yes
+printf 'lan=blocked\nhost=blocked\ndns=ok\ninternet=ok\n' > "${ST}/run-output"
+net_sh check 10.0.6.1; rc=$?
+check "check passes with the VLAN up" test "${rc}" -eq 0
+net_sh status
+check "status reports the parent" mentions "parent eth0.6: up"
+bond; net_sh check 10.0.6.1; rc=$?
+check "check fails on a dead parent" test "${rc}" -ne 0
+check "...saying why" mentions "eth0.6 is not VLAN 6"
+check "...with the command that removes the bond" mentions "sudo ip link delete eth0.6"
+check "...and the one that creates the VLAN" mentions "${ADD}"
+rm "${ST}/link-eth0.6"; rm -rf "${WORK:?}/sys"; net_sh check 10.0.6.1
+check "...or that it is gone" mentions "eth0.6 does not exist"
+check "...with the command to create it" mentions "${ADD}"
+check "...and nothing to delete" lacks "ip link delete"
+
+reset; net_sh setup macvlan --ip-range 192.168.1.192/28 --yes
+check "a parent that is not a VLAN gets no reboot command" lacks "After a reboot"
 
 # --- check --------------------------------------------------------------------
 reset; net_sh setup bridge --yes

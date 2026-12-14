@@ -353,7 +353,7 @@ EOS
 posts() { cat "${GHD}"/post-* 2>/dev/null; }
 ghlogged() { grep -qF -- "$1" "${GHD}/log"; }
 nothing_posted() { ! ls "${GHD}"/post-* >/dev/null 2>&1; }
-has_posted() { posts | grep -qF -- "$1"; }
+has_posted() { grep -qF -- "$1" <<<"$(posts)"; }
 
 gh_world tartale '' '' ''; new_project
 run_init 'n\nn\nn\ny\n'; rc=$?

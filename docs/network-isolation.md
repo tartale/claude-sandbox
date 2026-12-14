@@ -43,6 +43,8 @@ Bridge traffic leaves the host under the host's address, so a router cannot tell
 
 A router or firewall that filters by hostname (OPNsense, pfSense or OpenWrt aliases; Pi-hole or AdGuard Home per-client filtering) can then allow [the hosts below](#hosts-the-sandbox-needs) and block the rest. A macvlan container and its host cannot reach each other without extra setup.
 
+A `--parent` named `IFACE.N` (for example `eth0.6`) means VLAN `N` on `IFACE`. Run setup with `sudo` then: it creates that interface. The interface does not survive a reboot: setup prints the `ip link` commands that recreate it, and how you run them at boot is up to you. `check` reports a parent that is missing, down or not that VLAN, with the commands to fix it.
+
 On the LAN's own subnet this does not isolate the sandbox from other devices: that traffic goes through the switch, not the router. Give the sandbox its own VLAN (see [UniFi](unifi.md)).
 
 ## A filtering resolver

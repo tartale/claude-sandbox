@@ -33,7 +33,7 @@ tar -C "$CS_ROOT" --exclude=./.git --exclude=./.tmp -cf - . | tar -C "$BUILD_DIR
 # Resolve PLUGINS to a path relative to BUILD_DIR
 PLUGINS_ARG=""
 if [ -n "$PLUGINS" ]; then
-    if echo "$PLUGINS" | grep -qE '^https?://'; then
+    if grep -qE '^https?://' <<<"$PLUGINS"; then
         # Remote URL — download into a subdirectory so PLUGINS_DIR resolves correctly
         mkdir -p "$BUILD_DIR/plugins/custom"
         curl -fsSL "$PLUGINS" > "$BUILD_DIR/plugins/custom/plugin.sh"

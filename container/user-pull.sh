@@ -32,7 +32,7 @@ fi
 changes=$(git log --cherry-pick --right-only --format='  %h %s' HEAD...origin/main)
 # Pending local work (uncommitted, or committed and not yet applied by the user)
 # would be lost or tangled by moving the clone, so only report in that case.
-if [ -z "$(git status --porcelain)" ] && ! git cherry origin/main HEAD | grep -q '^+'; then
+if [ -z "$(git status --porcelain)" ] && ! grep -q '^+' <<<"$(git cherry origin/main HEAD)"; then
     clean=true
 else
     clean=false
