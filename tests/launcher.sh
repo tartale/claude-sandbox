@@ -94,6 +94,13 @@ touch -d '2003-01-01' "${ST}/.claude/.credentials.json"
 run_launcher
 check "a sandbox login is stored on a host with none" test -f "${WORK}/home/.claude/.credentials.json"
 
+reset_project
+run_launcher CS_INSTANCE=review
+check "an instance has a state dir of its own" has "ARG:${ST}.review/.claude:/home/claude/.claude"
+check "...and not the project's" lacks "ARG:${ST}/.claude:/home/claude/.claude"
+check "...with its own .claude.json" has "ARG:${ST}.review/.claude.json:/home/claude/.claude.json"
+check "...created on the host" test -d "${ST}.review/.claude"
+
 mkdir -p "${WORK}/elsewhere/proj"
 OUT=$(cd "${WORK}/elsewhere/proj" && env -i PATH="${WORK}/bin:${PATH}" HOME="${WORK}/home" \
     script -qec "bash ${ROOT}/host/claude-sandbox.sh" /dev/null </dev/null 2>&1 | tr -d '\r')

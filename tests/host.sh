@@ -13,9 +13,9 @@ for f in /usr/bin/* /bin/*; do
     case "${f##*/}" in docker) continue ;; esac
     ln -sf "$f" "${BIN}/${f##*/}" 2>/dev/null || true
 done
-cp "${ROOT}/host/lib.sh" "${ROOT}/host/run.sh" "${ROOT}/host/build.sh" "${H}/"
+cp "${ROOT}/host/lib.sh" "${ROOT}/host/run.sh" "${ROOT}/host/start.sh" "${ROOT}/host/build.sh" "${H}/"
 # The scripts run and build.sh hand over to: they record how they were called.
-printf '#!/bin/bash\necho "claude-sandbox $* name=$CS_CONTAINER_NAME tag=$CS_IMAGE_TAG pwd=$PWD" >> "%s"\n' "${LOG}" > "${H}/claude-sandbox.sh"
+printf '#!/bin/bash\necho "claude-sandbox $* name=$CS_CONTAINER_NAME tag=$CS_IMAGE_TAG instance=$CS_INSTANCE pwd=$PWD" >> "%s"\n' "${LOG}" > "${H}/claude-sandbox.sh"
 printf '#!/bin/bash\necho "build-image $* plugins=$PLUGINS tag=$CS_IMAGE_TAG" >> "%s"\n' "${LOG}" > "${H}/build-image.sh"
 chmod +x "${H}"/*.sh
 # docker: "$RUNNING" lists containers that are running; rm and inspect are recorded.
@@ -72,6 +72,31 @@ check "a second sandbox gets the next free name" logged "name=cs-demo-app-3 "
 run CS_CONTAINER_NAME=fixed RUNNING="fixed" CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App bash "${H}/run.sh"
 check "CS_CONTAINER_NAME is used as given" logged "name=fixed "
 check "...without touching docker" not_logged "docker "
+
+# --- --instance: a second sandbox of the same project ------------------------------------
+P=(CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App)
+run "${P[@]}" bash "${H}/run.sh" --instance review --continue
+check "an instance gets a container of its own" logged "name=cs-demo-app.review "
+check "...is named in the claude session" logged "claude-sandbox --name Demo-App.review --continue"
+check "...and tells the launcher, which gives it its own Claude state" logged "instance=review "
+check "...removing a stopped container of that name first" logged "docker rm cs-demo-app.review"
+run RUNNING="cs-demo-app.review" "${P[@]}" bash "${H}/run.sh" --instance review
+check "a second run of the same instance gets the next free name" logged "name=cs-demo-app.review-2 "
+run RUNNING="cs-demo-app" "${P[@]}" bash "${H}/run.sh" --instance review
+check "an instance is not blocked by the default sandbox running" logged "name=cs-demo-app.review "
+run "${P[@]}" bash "${H}/run.sh" --continue
+check "without --instance the launcher is told none" logged "instance= "
+run CS_INSTANCE=ambient "${P[@]}" bash "${H}/run.sh"
+check "an instance in the environment is ignored" logged "name=cs-demo-app "
+run "${P[@]}" bash "${H}/run.sh" --instance 'my review/2'
+check "an instance name is made safe for a container name" logged "name=cs-demo-app.my-review-2 "
+run "${P[@]}" bash "${H}/run.sh" --instance; rc=$?
+check "--instance without a name is an error" test "${rc}" -ne 0
+check "...and starts nothing" not_logged "claude-sandbox"
+run "${P[@]}" bash "${H}/start.sh" --instance review --resume
+check "start takes --instance too" logged "name=cs-demo-app.review "
+check "...passing the claude arguments on" logged "claude-sandbox --name Demo-App.review --resume"
+check "...and checks that instance's container" logged "docker inspect -f {{.State.Running}} cs-demo-app.review"
 
 echo; echo "${PASS} passed, ${FAIL} failed"
 [ "${FAIL}" -eq 0 ]

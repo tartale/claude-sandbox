@@ -83,7 +83,15 @@ Arguments go to `claude`:
 
 For `start.sh` they apply to the container it starts, and a running container is left alone. `restart.sh` reuses the arguments of the container it replaces unless you pass new ones, and reads `.env` fresh, so it is also how a running sandbox picks up a changed token.
 
-The background container is named `cs-<repo-name>` (replace `<repo-name>` below). Attach to it, and detach again with ctrl-p ctrl-q:
+A second sandbox on the same project, with its own container and its own Claude state (transcripts, `--continue`, prompt history), takes `--instance NAME`, before any arguments for `claude`:
+
+```bash
+.claude/sandbox/run.sh --instance review
+```
+
+`start.sh` and `restart.sh` take it too. The files and `.claude/memory/` stay shared, so both agents edit the same working tree; for parallel edits, give each its own git worktree. There is no setting for it, because a setting would apply to every instance: it is chosen per launch.
+
+The background container is named `cs-<repo-name>`, or `cs-<repo-name>.NAME` for an instance (replace `<repo-name>` below). Attach to it, and detach again with ctrl-p ctrl-q:
 
 ```bash
 docker attach cs-<repo-name>
