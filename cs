@@ -73,16 +73,19 @@ usage_build() { echo "Usage: cs build [--no-push]
 
   Build the project's image from .claude/sandbox/plugin.sh and push it to
   CS_IMAGE_REPO:CS_IMAGE_TAG. --no-push builds it for this machine only."; }
-usage_run() { echo "Usage: cs run [CLAUDE ARGS]...
+usage_run() { echo "Usage: cs run [--instance NAME] [CLAUDE ARGS]...
 
-  Start the project's sandbox with Claude Code in your terminal. Arguments go to claude."; }
-usage_start() { echo "Usage: cs start [CLAUDE ARGS]...
+  Start the project's sandbox with Claude Code in your terminal. Arguments go to claude.
+  --instance NAME starts a second sandbox of the same project, with its own container and its
+  own Claude state (transcripts, history); the project's files and memory stay shared."; }
+usage_start() { echo "Usage: cs start [--instance NAME] [CLAUDE ARGS]...
 
-  Start the project's sandbox detached. A container that is already running is left alone."; }
-usage_restart() { echo "Usage: cs restart [--no-push] [CLAUDE ARGS]...
+  Start the project's sandbox detached. A container that is already running is left alone.
+  --instance NAME names a second sandbox, as for cs run."; }
+usage_restart() { echo "Usage: cs restart [--no-push] [--instance NAME] [CLAUDE ARGS]...
 
   Rebuild the image, stop the project's container and start it again. Without arguments it
-  reuses those of the container it replaces."; }
+  reuses those of the container it replaces. --instance NAME restarts that instance."; }
 usage_sync() { echo "Usage: cs sync [apply | show | status]
 
   Handle the patch a session wrote with claude-user-sync: apply it to your user-config

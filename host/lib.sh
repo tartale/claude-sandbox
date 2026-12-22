@@ -16,6 +16,27 @@ cs_project_env() {
     export CS_PROJECT_DIR CS_PROJECT_NAME CS_PROJECT_TAG
 }
 
+# cs_instance_name RAW -- an instance name that is safe in a container name and a directory name.
+cs_instance_name() {
+    local n
+    n=$(printf '%s' "${1:-}" | sed 's#[^a-zA-Z0-9_-]#-#g')
+    [ -n "$n" ] || cs_die "--instance needs a name"
+    printf '%s' "$n"
+}
+
+# cs_take_instance "$@" -- a leading --instance NAME names a second sandbox of the same project:
+# its own container and its own Claude state (transcripts, history). Sets CS_INSTANCE (empty
+# without it), and CS_TAKEN to the number of arguments it used, for the caller to shift.
+# The environment is ignored, so one is chosen per launch.
+# shellcheck disable=SC2034  # CS_TAKEN is read by the scripts that source this file
+cs_take_instance() {
+    CS_INSTANCE=""; CS_TAKEN=0
+    if [ "${1:-}" = --instance ]; then CS_INSTANCE=$(cs_instance_name "${2:-}"); CS_TAKEN=2; fi
+    export CS_INSTANCE
+}
+# cs_container_name -- cs-<repo>, or cs-<repo>.<instance>
+cs_container_name() { printf 'cs-%s%s' "$CS_PROJECT_TAG" "${CS_INSTANCE:+.$CS_INSTANCE}"; }
+
 # --- owner commands (cs pr, cs release): they act on GitHub with your admin login ---------------
 
 # cs_owner_guard -- say which version is running (when downloaded), and refuse unless gh is signed in as an admin of

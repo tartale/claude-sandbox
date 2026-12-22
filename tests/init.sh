@@ -256,6 +256,11 @@ check "--no-push goes to the build only, and the old claude arguments are still 
 : > "${RS}/log"; restart --no-push --resume
 check "--no-push with claude arguments builds without pushing and starts with them" test "$(tr '\n' '|' < "${RS}/log")" = "build --no-push|stop cs-demo-app|start --resume|"
 
+: > "${RS}/log"; restart --instance review
+check "--instance restarts that instance's container with its old arguments" test "$(tr '\n' '|' < "${RS}/log")" = "build|stop cs-demo-app.review|start --instance review --continue two words|"
+: > "${RS}/log"; restart --no-push --instance review --resume
+check "--no-push and --instance together, with new claude arguments" test "$(tr '\n' '|' < "${RS}/log")" = "build --no-push|stop cs-demo-app.review|start --instance review --resume|"
+
 # --- GitHub Enterprise hosts --------------------------------------------------
 RCURL="${WORK}/curl.log"
 api_base() { bash -c 'source <(sed -n "/^api_base() {/,/^}/p" "$1"); api_base "$2"' _ "${ROOT}/host/init.sh" "$1"; }

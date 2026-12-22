@@ -9,7 +9,7 @@ Every project is mounted at `/workspace`, so Claude Code would give them all one
 
 ## Claude state
 
-The launcher does not mount your host `~/.claude` or `~/.claude.json`. A sandbox that could would see every other project's transcripts and plans, and could plant settings, hooks or skills that run the next time you use Claude Code on the host. Instead each project has `~/.claude-sandbox/<project name>/` with its own `.claude/` and `.claude.json`. The directory is named after the project's folder, not its path, so moving a project keeps its state; two projects with the same folder name share one.
+The launcher does not mount your host `~/.claude` or `~/.claude.json`. A sandbox that could would see every other project's transcripts and plans, and could plant settings, hooks or skills that run the next time you use Claude Code on the host. Instead each project has `~/.claude-sandbox/<project name>/` with its own `.claude/` and `.claude.json`. The directory is named after the project's folder, not its path, so moving a project keeps its state; two projects with the same folder name share one. A second sandbox started with `--instance NAME` has its own, `<project name>.NAME`.
 
 Only your credentials are carried between them, at each start: the launcher copies `~/.claude/.credentials.json` into the project's directory, and copies the project's file back to the host when the sandbox renewed it (the newer copy wins). A `/login` in one sandbox reaches the others when they next start. Your host settings, skills, commands and plugins are not visible in the sandbox. On macOS, where Claude Code keeps credentials in the Keychain, log in once inside the sandbox; they are then kept in that file.
 

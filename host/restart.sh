@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Rebuilds the image, stops the project's container and starts it again in the
-# background. Usage: cs restart [--no-push] [claude args]
+# background. Usage: cs restart [--no-push] [--instance NAME] [claude args]
 # Without claude arguments it reuses those of the container it replaces. --no-push
-# builds the image without pushing it.
+# builds the image without pushing it. --instance NAME restarts that instance's container.
 set -euo pipefail
 
 HOST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "${HOST_DIR}/lib.sh"
 cs_project_env
-NAME="${CS_CONTAINER_NAME:-cs-${CS_PROJECT_TAG}}"
 
-BUILD_ARGS=()
-if [ "${1:-}" = --no-push ]; then BUILD_ARGS=(--no-push); shift; fi
+BUILD_ARGS=(); INSTANCE_ARGS=(); CS_INSTANCE=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --no-push) BUILD_ARGS=(--no-push); shift ;;
+        --instance) cs_take_instance "$@"; INSTANCE_ARGS=(--instance "$CS_INSTANCE"); shift "$CS_TAKEN" ;;
+        *) break ;;
+    esac
+done
+NAME="${CS_CONTAINER_NAME:-$(cs_container_name)}"
 
 if [ "$#" -eq 0 ]; then
     # start.sh adds --name itself, so the recovered one is dropped. docker inspect ends
@@ -27,4 +33,4 @@ fi
 
 "${HOST_DIR}/build.sh" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}
 docker stop "$NAME" >/dev/null 2>&1 || true
-exec "${HOST_DIR}/start.sh" "$@"
+exec "${HOST_DIR}/start.sh" ${INSTANCE_ARGS[@]+"${INSTANCE_ARGS[@]}"} "$@"

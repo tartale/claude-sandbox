@@ -76,8 +76,9 @@ esac
 # cannot plant settings, hooks or skills that run in Claude Code on the host. Every
 # project is mounted at /workspace, so inside the container they all share the
 # project key "-workspace"; the project's directory name names the host-side directory,
-# so moving a project keeps its state (two projects with the same name share one).
-CS_PROJECT_SLUG=$(basename "$(pwd)" | sed 's#[^a-zA-Z0-9._-]#-#g')
+# so moving a project keeps its state (two projects with the same name share one). An
+# instance (cs run --instance NAME) has a directory of its own, <name>.<instance>.
+CS_PROJECT_SLUG=$(basename "$(pwd)" | sed 's#[^a-zA-Z0-9._-]#-#g')${CS_INSTANCE:+.$CS_INSTANCE}
 CS_PROJECT_STATE="${HOME}/.claude-sandbox/${CS_PROJECT_SLUG}"
 mkdir -p "${CS_PROJECT_STATE}/.claude/projects/-workspace"
 [ -e "${CS_PROJECT_STATE}/.claude.json" ] || echo '{"hasCompletedOnboarding":true}' > "${CS_PROJECT_STATE}/.claude.json"
