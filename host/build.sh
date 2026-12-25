@@ -15,4 +15,4 @@ if [ -z "${PLUGINS:-}" ] && [ -f "${CS_PROJECT_DIR}/.claude/sandbox/plugin.sh" ]
 fi
 export CS_IMAGE_TAG="${CS_IMAGE_TAG:-$CS_PROJECT_TAG}"
 
-exec "${HOST_DIR}/build-image.sh" "$@"
+exec bash "${HOST_DIR}/build-image.sh" "$@"
