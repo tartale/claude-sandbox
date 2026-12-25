@@ -31,6 +31,6 @@ if [ "$#" -eq 0 ]; then
     done < <(docker inspect -f '{{range .Config.Cmd}}{{println .}}{{end}}' "$NAME" 2>/dev/null || true)
 fi
 
-"${HOST_DIR}/build.sh" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}
+bash "${HOST_DIR}/build.sh" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}
 docker stop "$NAME" >/dev/null 2>&1 || true
-exec "${HOST_DIR}/start.sh" ${INSTANCE_ARGS[@]+"${INSTANCE_ARGS[@]}"} "$@"
+exec bash "${HOST_DIR}/start.sh" ${INSTANCE_ARGS[@]+"${INSTANCE_ARGS[@]}"} "$@"

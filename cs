@@ -206,7 +206,7 @@ cmd_all() {
             --build-arg "PLUGINS=plugins/languages/$lang.sh" --build-arg "CLAUDE_VERSION=$CLAUDE_VERSION" .)
     done
 }
-cmd_tags() { "$HOST/tag-images.sh" "${1:-all}"; }
+cmd_tags() { bash "$HOST/tag-images.sh" "${1:-all}"; }
 
 # --- dispatch ---------------------------------------------------------------------
 [ "$#" -gt 0 ] || { print_help; exit 0; }

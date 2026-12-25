@@ -57,6 +57,13 @@ run CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App PLUGINS=go bash "${H}/buil
 check "PLUGINS overrides the project's plugin.sh" logged "plugins=go "
 run CS_PROJECT_DIR="${WORK}" CS_PROJECT_NAME=Demo-App bash "${H}/build.sh"
 check "with no plugin.sh and no PLUGINS the base image is built" logged "plugins= "
+# A downloaded copy can sit where files are not executable (a noexec /tmp), so the scripts
+# hand over with bash and never run a sibling directly.
+chmod -x "${H}/build-image.sh"
+run CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App bash "${H}/build.sh" --no-push
+check "build works when its sibling scripts are not executable" logged "build-image --no-push"
+chmod +x "${H}/build-image.sh"
+check "no script runs a sibling script directly" test -z "$(grep -nE '^[^#]*(^|[ (;&|])(exec )?"[$][{]?(HOST_DIR|HOST)[}]?/[a-z-]+[.]sh"' "${ROOT}"/cs "${ROOT}"/host/*.sh | grep -vE 'bash "|^[^:]*:[0-9]+:[[:space:]]*(source|[.]) ')"
 run CS_IMAGE_TAG=mine CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App bash "${H}/build.sh"
 check "CS_IMAGE_TAG overrides the default tag" logged "tag=mine"
 
