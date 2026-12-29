@@ -64,6 +64,7 @@ PROTECT_ARGS=()
 [ -f "$(pwd)/.envrc" ] && PROTECT_ARGS+=(-v "$(pwd)/.envrc:/workspace/.envrc:ro")
 [ -f "$(pwd)/.envrc-cs" ] && PROTECT_ARGS+=(-v "$(pwd)/.envrc-cs:/workspace/.envrc-cs:ro")
 [ -f "$(pwd)/.claude/sandbox/ref" ] && PROTECT_ARGS+=(-v "$(pwd)/.claude/sandbox/ref:/workspace/.claude/sandbox/ref:ro")
+[ -f "$(pwd)/.claude/sandbox/ports" ] && PROTECT_ARGS+=(-v "$(pwd)/.claude/sandbox/ports:/workspace/.claude/sandbox/ports:ro")
 for script in build restart run start sync; do
     [ -f "$(pwd)/.claude/sandbox/${script}.sh" ] && PROTECT_ARGS+=(-v "$(pwd)/.claude/sandbox/${script}.sh:/workspace/.claude/sandbox/${script}.sh:ro")
 done
@@ -139,6 +140,33 @@ LIMIT_ARGS=()
 [ -n "${CS_PIDS_LIMIT}" ] && LIMIT_ARGS+=(--pids-limit "${CS_PIDS_LIMIT}")
 [ -n "${CS_MEMORY}" ] && LIMIT_ARGS+=(--memory "${CS_MEMORY}")
 
+# The project's committed .claude/sandbox/ports lists the ports its services listen on, one per
+# line. Each is published on the host's loopback address only. It takes port numbers and nothing
+# else: the file comes with the project, so it must not be able to add other docker flags.
+# Flags of your own that publish ports replace it.
+PORT_ARGS=()
+CS_PORTS_FILE="$(pwd)/.claude/sandbox/ports"
+case " ${CS_DOCKER_FLAGS} " in
+    *" -p"*|*" --publish"*) CS_PORTS_FILE="" ;;
+esac
+if [ -n "$CS_PORTS_FILE" ] && [ -f "$CS_PORTS_FILE" ]; then
+    while IFS= read -r port || [ -n "$port" ]; do
+        port=$(printf '%s' "${port%%#*}" | tr -d '[:space:]')
+        [ -n "$port" ] || continue
+        if ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$port" -gt 65535 ]; then
+            echo "error: .claude/sandbox/ports: not a port number: ${port}" >&2
+            exit 1
+        fi
+        # Docker refuses to start a container when a port is taken, for example by another
+        # sandbox of this project, so leave that port out.
+        if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+            echo "warning: port ${port} is already in use on this host; not publishing it" >&2
+            continue
+        fi
+        PORT_ARGS+=(-p "127.0.0.1:${port}:${port}")
+    done < "$CS_PORTS_FILE"
+fi
+
 # Deliberately unquoted: CS_DOCKER_FLAGS is a user-supplied string of separate docker arguments
 # (e.g. "-v a:b -v c:d") that has to word-split into one array element each.
 # shellcheck disable=SC2206
@@ -151,6 +179,7 @@ fi
 
 DOCKER_ARGS=(
     "${CS_DOCKER_FLAGS[@]}"
+    "${PORT_ARGS[@]}"
     --platform "${PLATFORM}"
     --name "${CONTAINER_NAME}"
     --cap-drop=ALL

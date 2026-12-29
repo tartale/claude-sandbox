@@ -37,6 +37,18 @@ cs_take_instance() {
 # cs_container_name -- cs-<repo>, or cs-<repo>.<instance>
 cs_container_name() { printf 'cs-%s%s' "$CS_PROJECT_TAG" "${CS_INSTANCE:+.$CS_INSTANCE}"; }
 
+# cs_ensure_image -- gets the project's own image when this machine does not have it: from the
+# registry, else by building it here without pushing, so a fresh clone starts with one command.
+# A CS_IMAGE_TAG other than the project's names an image this cannot build; docker run handles it.
+cs_ensure_image() {
+    local image="${CS_IMAGE_REPO:-ghcr.io/tartale/claude-sandbox}:${CS_IMAGE_TAG}"
+    [ "$CS_IMAGE_TAG" = "$CS_PROJECT_TAG" ] || return 0
+    docker image inspect "$image" >/dev/null 2>&1 && return 0
+    docker pull "$image" >&2 && return 0
+    echo "could not pull $image; building it for this machine (first start only)" >&2
+    bash "${HOST_DIR}/build.sh" --no-push >&2
+}
+
 # --- owner commands (cs pr, cs release): they act on GitHub with your admin login ---------------
 
 # cs_owner_guard -- say which version is running (when downloaded), and refuse unless gh is signed in as an admin of

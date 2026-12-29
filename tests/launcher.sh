@@ -222,5 +222,47 @@ run_launcher CS_DOCKER_FLAGS="-v /var/run/docker.sock:/var/run/docker.sock"
 check "warns when the docker socket is mounted" mentions "the Docker socket is mounted"
 
 echo
+# --- the project's ports ----------------------------------------------------
+reset_project
+run_launcher
+check "no ports file publishes nothing" lacks "ARG:-p"
+mkdir -p "${WORK}/proj/.claude/sandbox"
+PORTS="${WORK}/proj/.claude/sandbox/ports"
+printf '# web\n\n 45871  # the app\r\n45872' > "${PORTS}"
+run_launcher
+check "a listed port is published on loopback" has "ARG:127.0.0.1:45871:45871"
+check "...and so is a last line without a newline" has "ARG:127.0.0.1:45872:45872"
+check "...and nothing else" test "$(grep -cxF 'ARG:-p' <<<"${OUT}")" -eq 2
+check "the ports file is mounted read-only" has "ARG:${PORTS}:/workspace/.claude/sandbox/ports:ro"
+run_launcher CS_DOCKER_FLAGS="--network mynet"
+check "other docker flags keep the listed ports" has "ARG:127.0.0.1:45871:45871"
+for flags in "-p 9000:9000" "-p9000:9000" "--publish=9000:9000" "--dns 1.1.1.1 --publish 9000:9000"; do
+    run_launcher CS_DOCKER_FLAGS="${flags}"
+    check "${flags} replaces the listed ports" lacks "ARG:127.0.0.1:45871:45871"
+done
+for bad in "0.0.0.0:80:80" "80 -v /:/host" "-v/:/host" "0" "65536" "080" "http"; do
+    printf '%s\n' "${bad}" > "${PORTS}"
+    run_launcher; rc=$?
+    check "'${bad}' in the ports file is an error" test "${rc}" -ne 0
+    check "...and starts nothing" lacks "ARG:run"
+done
+if command -v python3 >/dev/null || command -v node >/dev/null; then
+    if command -v python3 >/dev/null; then
+        python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",45871)); s.listen(); time.sleep(60)' &
+    else
+        node -e 'require("net").createServer().listen(45871, "127.0.0.1"); setTimeout(process.exit, 60000)' &
+    fi
+    LISTENER=$!
+    for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/45871) 2>/dev/null && break; sleep 0.1; done
+    printf '45871\n45872\n' > "${PORTS}"
+    run_launcher
+    check "a port in use is left out" lacks "ARG:127.0.0.1:45871:45871"
+    check "...with a warning" mentions "port 45871 is already in use"
+    check "...and the others are still published" has "ARG:127.0.0.1:45872:45872"
+    kill "${LISTENER}"
+else
+    echo "skip - a port in use (needs python3 or node)"
+fi
+
 echo "${PASS} passed, ${FAIL} failed"
 [ "${FAIL}" -eq 0 ]

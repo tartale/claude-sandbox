@@ -10,6 +10,7 @@ cs_take_instance "$@"; shift "$CS_TAKEN"
 
 cd "$CS_PROJECT_DIR"
 export CS_IMAGE_TAG="${CS_IMAGE_TAG:-$CS_PROJECT_TAG}"
+cs_ensure_image
 
 # Name the container cs-<repo>[.<instance>], or with -2, -3... while another is running.
 # A stopped container with the chosen name is removed, so every run is fresh
