@@ -22,6 +22,8 @@ chmod +x "${H}"/*.sh
 cat > "${BIN}/docker" <<EOS
 #!/bin/bash
 echo "docker \$*" >> "${LOG}"
+[ "\$1 \$2" = "image inspect" ] && exit "\${NO_IMAGE:-0}"
+[ "\$1" = pull ] && exit "\${NO_PULL:-0}"
 if [ "\$1" = inspect ]; then
     for r in \${RUNNING:-}; do [ "\$4" = "\$r" ] && { echo true; exit 0; }; done
     exit 1
@@ -78,7 +80,29 @@ run RUNNING="cs-demo-app cs-demo-app-2" CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME
 check "a second sandbox gets the next free name" logged "name=cs-demo-app-3 "
 run CS_CONTAINER_NAME=fixed RUNNING="fixed" CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App bash "${H}/run.sh"
 check "CS_CONTAINER_NAME is used as given" logged "name=fixed "
-check "...without touching docker" not_logged "docker "
+check "...without looking for a container" not_logged "docker inspect"
+check "...or removing one" not_logged "docker rm"
+
+# --- a missing image --------------------------------------------------------------------
+I=(CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App)
+for s in run start; do
+    run "${I[@]}" bash "${H}/${s}.sh"
+    check "${s} neither pulls nor builds an image that is here" not_logged "docker pull"
+    run NO_IMAGE=1 "${I[@]}" bash "${H}/${s}.sh"
+    check "${s} pulls a missing image" logged "docker pull ghcr.io/tartale/claude-sandbox:demo-app"
+    check "...and does not build it" not_logged "build-image"
+    run NO_IMAGE=1 NO_PULL=1 "${I[@]}" bash "${H}/${s}.sh"
+    check "${s} builds an image it cannot pull, without pushing" logged "build-image --no-push plugins=${PROJ}/.claude/sandbox/plugin.sh tag=demo-app"
+    check "...and then starts it" logged "claude-sandbox --name Demo-App"
+done
+run NO_IMAGE=1 NO_PULL=1 CS_IMAGE_TAG=go-1.25 "${I[@]}" bash "${H}/run.sh"
+check "another image tag is left to docker run" not_logged "build-image"
+run NO_IMAGE=1 NO_PULL=1 RUNNING=cs-demo-app "${I[@]}" bash "${H}/start.sh"
+check "start leaves a running container alone, image or not" not_logged "build-image"
+printf '#!/bin/bash\nexit 1\n' > "${H}/build-image.sh"
+run NO_IMAGE=1 NO_PULL=1 "${I[@]}" bash "${H}/run.sh"; rc=$?
+check "a failed build is an error" test "${rc}" -ne 0
+check "...and starts nothing" not_logged "claude-sandbox --name"
 
 # --- --instance: a second sandbox of the same project ------------------------------------
 P=(CS_PROJECT_DIR="${PROJ}" CS_PROJECT_NAME=Demo-App)

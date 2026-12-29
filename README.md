@@ -47,6 +47,7 @@ Every setting is documented where it lives:
 
 - **`.envrc-cs`**: launcher settings (`CS_*`: image, docker flags, limits). direnv loads it through `.envrc`; without direnv, `source .envrc-cs`. `init.sh` adds `.envrc*` to `.git/info/exclude` (local to the clone) so neither is committed by accident.
 - **`.env`**: secrets and variables passed into the container. `init.sh` keeps `CS_GITHUB_TOKEN`, `CS_GITHUB_HOST` and your user-config repo and token in a marked block; add anything else outside it. On GitHub Enterprise (Server, or Cloud with a `*.ghe.com` tenant), `init.sh` takes the host from the origin remote and writes `CS_GITHUB_HOST`, and the token, `git`, `gh` and the user-config clone use it. The launcher scripts still come from github.com, and the `ghcr.io` login is skipped elsewhere (set `CS_IMAGE_REPO` for your own registry).
+- **`.claude/sandbox/ports`** (optional, committed): the ports the project's services listen on, one number per line; `#` starts a comment. Each is published on `127.0.0.1`, so `http://localhost:<port>` works on your machine and nowhere else. A port already in use is skipped with a warning. If `CS_DOCKER_FLAGS` publishes ports (`-p`), the file is ignored. Changes apply at the next start.
 - **`.claude/sandbox/plugin.sh`**: the tools to install in the project's image; run `.claude/sandbox/build.sh` after changing it. See [Plugins and custom images](docs/plugins.md).
 
 ## Run
@@ -56,6 +57,8 @@ Interactive, with Claude Code running in your terminal:
 ```bash
 .claude/sandbox/run.sh
 ```
+
+If this machine does not have the project's image, `run.sh` and `start.sh` pull it, or build it without pushing when it is not in the registry. The first start of a fresh clone can take a while.
 
 In the background, with the container detached:
 

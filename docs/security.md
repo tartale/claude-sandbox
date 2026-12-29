@@ -4,8 +4,9 @@ What the sandbox protects, and what it leaves to you.
 
 ## What the agent can and cannot change
 
-Mounted read-only inside the container, because they run on the host later (at launch, on `cd` with direnv, or on commit) and an agent must not plant code in them: the env file, `.envrc`, `.envrc-cs`, `.git/config`, `.git/hooks`, `.claude/sandbox/ref` and `.claude/sandbox/{build,restart,run,start,sync}.sh`. Edit them from the host.
+Mounted read-only inside the container, because they run on the host later (at launch, on `cd` with direnv, or on commit) and an agent must not plant code in them: the env file, `.envrc`, `.envrc-cs`, `.git/config`, `.git/hooks`, `.claude/sandbox/ports`, `.claude/sandbox/ref` and `.claude/sandbox/{build,restart,run,start,sync}.sh`. Edit them from the host.
 
+- `.claude/sandbox/ports` can only publish ports, and only on the host's loopback address; anything but a port number stops the launch. Like the others it is protected only if it exists at launch, so a session can add one to a project that has none: check `git status` before the next start.
 - `.claude/sandbox/plugin.sh` stays writable so the agent can maintain the project's dependencies. It runs only inside the image build; read its `git diff` before `build.sh`.
 - Because `.git/config` is read-only, a session cannot add an alias, `core.fsmonitor` or `core.sshCommand` for your host git to run. Git inside the container does not record upstream tracking, so `git push -u` pushes but prints an error, and `git remote add`, `git config` and `git branch --set-upstream-to` fail. Do those on the host; a running container keeps the old `.git/config` until it restarts.
 - Other files that run on the host later (test and package scripts) stay writable: read `git diff` before running host-side tooling on a checkout an agent has touched.

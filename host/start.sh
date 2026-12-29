@@ -20,6 +20,7 @@ export CS_CONTAINER_NAME="$NAME"
 if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" = true ]; then
     echo "$NAME is already running"
 else
+    cs_ensure_image
     docker rm "$NAME" >/dev/null 2>&1 || true   # a stopped one from an earlier start
     CS_DOCKER_FLAGS="-d -t --restart=unless-stopped ${CS_DOCKER_FLAGS:-}" \
         bash "${HOST_DIR}/claude-sandbox.sh" --name "${CS_PROJECT_NAME}${CS_INSTANCE:+.$CS_INSTANCE}" "$@" >/dev/null

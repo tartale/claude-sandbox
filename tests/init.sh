@@ -654,7 +654,7 @@ SS="${WORK}/start"
 mkdir -p "${SS}/host" "${SS}/bin"
 cp "${ROOT}/host/start.sh" "${ROOT}/host/lib.sh" "${SS}/host/"
 printf '#!/bin/sh\necho "$CS_DOCKER_FLAGS" > %s/flags\n' "${SS}" > "${SS}/host/claude-sandbox.sh"
-printf '#!/bin/sh\nexit 1\n' > "${SS}/bin/docker"
+printf '#!/bin/sh\n[ "$1" = image ]\n' > "${SS}/bin/docker"   # the image is here, no container is
 chmod +x "${SS}/host/claude-sandbox.sh" "${SS}/bin/docker"
 start() { OUT=$(env -i PATH="${SS}/bin:${BIN}" CS_PROJECT_DIR="${SS}" CS_PROJECT_NAME=Demo-App "$@" bash "${SS}/host/start.sh" 2>&1); }
 start
